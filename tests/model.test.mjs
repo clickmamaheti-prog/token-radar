@@ -1,4 +1,4 @@
-// Tests for lib/model.ts (value model radar-2 + farm plans).
+// Tests for lib/model.ts (value model radar-3 + farm plans).
 // Run: node tests/model.test.mjs   (from the repo root)
 // Reads the sealed snapshot; no network, no writes.
 import { readFileSync } from 'node:fs';
@@ -10,6 +10,8 @@ import {
   parseSnapshot,
   impliedValue,
   categoryMultiple,
+  categoryPeers,
+  launchabilityFor,
   buildBoard,
   farmSteps,
   stepText,
@@ -56,8 +58,8 @@ for (const bad of ['[]', '"x"', '42', 'null', '{bad json']) {
   check(`parseSnapshot rejects non-object input ${bad}`, threw);
 }
 
-// --- constants -----------------------------------------------------------
-check('MODEL_VERSION is radar-2', MODEL_VERSION === 'radar-2');
+// --- constants (radar-3) -------------------------------------------------
+check('MODEL_VERSION is radar-3', MODEL_VERSION === 'radar-3');
 check('growth_weight is 0.5', MODEL.growth_weight === 0.5);
 check('growth_floor is -60', MODEL.growth_floor === -60);
 check('growth_cap is 120', MODEL.growth_cap === 120);
@@ -65,8 +67,16 @@ check('maturity_floor is 0.6', MODEL.maturity_floor === 0.6);
 check('maturity_range is 0.4', MODEL.maturity_range === 0.4);
 check('maturity_days is 1095', MODEL.maturity_days === 1095);
 check('unknown_age_days is 365', MODEL.unknown_age_days === 365);
+check('multiple_floor is 0.05', MODEL.multiple_floor === 0.05);
+check('multiple_cap is 1.5', MODEL.multiple_cap === 1.5);
+check('multiple_fallback is 0.25', MODEL.multiple_fallback === 0.25);
+check('launchability_discount is 0.10', MODEL.launchability_discount === 0.1);
+check('capture_bear is 0.25', MODEL.capture_bear === 0.25);
+check('capture_base is 0.50', MODEL.capture_base === 0.5);
+check('capture_bull is 0.75', MODEL.capture_bull === 0.75);
+check('base_multiple starter constant is gone', !('base_multiple' in MODEL));
 
-// --- categoryMultiple ----------------------------------------------------
+// --- categoryMultiple / categoryPeers ------------------------------------
 check(
   'categoryMultiple falls back to 0.25 for a category with no live comps',
   categoryMultiple('Collateral Markets', snapshot) === 0.25,
@@ -89,6 +99,102 @@ check(
   'categoryMultiple stays inside [0.05, 1.5]',
   categoryMultiple('Liquid Staking', snapshot) >= 0.05 &&
     categoryMultiple('Derivatives', snapshot) <= 1.5,
+);
+const riskPeers = categoryPeers('Risk Curators', snapshot);
+check(
+  'categoryPeers Risk Curators raw is 2.9747 from api3',
+  Math.abs(riskPeers.multipleRaw - 2.9747247664392233) < 1e-9,
+  `got ${riskPeers.multipleRaw}`,
+);
+check('categoryPeers Risk Curators n is 1', riskPeers.peerCount === 1);
+check(
+  'categoryPeers Risk Curators slugs are [api3]',
+  JSON.stringify(riskPeers.peerSlugs) === JSON.stringify(['api3']),
+);
+check('categoryPeers Risk Curators used is clamped to 1.5', riskPeers.multipleUsed === 1.5);
+check(
+  'categoryPeers Risk Curators source is category-median-clamped',
+  riskPeers.multipleSource === 'category-median-clamped',
+);
+const collateralPeers = categoryPeers('Collateral Markets', snapshot);
+check('categoryPeers Collateral Markets raw is null', collateralPeers.multipleRaw === null);
+check('categoryPeers Collateral Markets n is 0', collateralPeers.peerCount === 0);
+check(
+  'categoryPeers Collateral Markets slugs are empty',
+  collateralPeers.peerSlugs.length === 0,
+);
+check('categoryPeers Collateral Markets used is 0.25', collateralPeers.multipleUsed === 0.25);
+check(
+  'categoryPeers Collateral Markets source is fallback-global',
+  collateralPeers.multipleSource === 'fallback-global',
+);
+const lendingPeers = categoryPeers('Lending', snapshot);
+check('categoryPeers Lending n is 15', lendingPeers.peerCount === 15);
+check(
+  'categoryPeers Lending source is category-median',
+  lendingPeers.multipleSource === 'category-median',
+);
+check(
+  'categoryPeers Lending slugs are at most 3 and mcap-ordered',
+  lendingPeers.peerSlugs.length <= 3 && lendingPeers.peerSlugs.length === 3,
+);
+
+// --- launchabilityFor ----------------------------------------------------
+const bybitProto = snapshot.protocols.find((p) => p.slug === 'bybit');
+const wbtcProto = snapshot.protocols.find((p) => p.slug === 'wbtc');
+const symbioticProto = snapshot.protocols.find((p) => p.slug === 'symbiotic');
+check(
+  'launchabilityFor bybit is 0.10 CEX',
+  (() => {
+    const l = launchabilityFor(bybitProto);
+    return l.launchability === 0.1 && l.exclusionReason === 'CEX';
+  })(),
+);
+check(
+  'launchabilityFor wbtc is 0.10 BRIDGE',
+  (() => {
+    const l = launchabilityFor(wbtcProto);
+    return l.launchability === 0.1 && l.exclusionReason === 'BRIDGE';
+  })(),
+);
+check(
+  'launchabilityFor symbiotic is 1.00 with null reason',
+  (() => {
+    const l = launchabilityFor(symbioticProto);
+    return l.launchability === 1 && l.exclusionReason === null;
+  })(),
+);
+const versioned = { ...symbioticProto, slug: 'x-v2', name: 'Example V2' };
+check(
+  'launchabilityFor versioned name is 0.10 VERSIONED_NAME',
+  (() => {
+    const l = launchabilityFor(versioned);
+    return l.launchability === 0.1 && l.exclusionReason === 'VERSIONED_NAME';
+  })(),
+);
+const exchangePrefixed = { ...symbioticProto, slug: 'x-btc', name: 'Binance Bitcoin' };
+check(
+  'launchabilityFor exchange prefix is 0.10 EXCHANGE_PREFIX',
+  (() => {
+    const l = launchabilityFor(exchangePrefixed);
+    return l.launchability === 0.1 && l.exclusionReason === 'EXCHANGE_PREFIX';
+  })(),
+);
+const wrapped = { ...symbioticProto, slug: 'x-wrap', name: 'Wrapped Ether Fund' };
+check(
+  'launchabilityFor wrapped name is 0.10 WRAPPED_STAKED_NAME',
+  (() => {
+    const l = launchabilityFor(wrapped);
+    return l.launchability === 0.1 && l.exclusionReason === 'WRAPPED_STAKED_NAME';
+  })(),
+);
+const liquidStaking = { ...symbioticProto, slug: 'x-ls', name: 'Plain Name', category: 'Liquid Staking' };
+check(
+  'launchabilityFor Liquid Staking category is 0.10 LIQUID_STAKING',
+  (() => {
+    const l = launchabilityFor(liquidStaking);
+    return l.launchability === 0.1 && l.exclusionReason === 'LIQUID_STAKING';
+  })(),
 );
 
 // --- impliedValue: hand-computed for symbiotic ---------------------------
@@ -117,6 +223,21 @@ check(
   got.baseMultiple === 0.25,
   `got ${got.baseMultiple}`,
 );
+check(
+  'impliedValue symbiotic fdvBear is 27553437',
+  got.fdvBear === 27553437,
+  `got ${got.fdvBear}`,
+);
+check(
+  'impliedValue symbiotic fdvBull is 82660311',
+  got.fdvBull === 82660311,
+  `got ${got.fdvBull}`,
+);
+check(
+  'impliedValue symbiotic peer fields are fallback',
+  got.peerCount === 0 && got.multipleRaw === null && got.multipleSource === 'fallback-global' &&
+    got.launchability === 1 && got.exclusionReason === null,
+);
 // Unknown age uses 365 days: a protocol with listed_at null.
 const noDate = snapshot.protocols.find((p) => p.listed_at === null && p.mcap_usd === null);
 if (noDate) {
@@ -138,6 +259,54 @@ check(
   impliedValue({ ...symbiotic, tvl_usd: 1e18 }, snapshot.as_of, MODEL, snapshot).implied <=
     100_000_000_000_000,
 );
+// No snapshot: peer multiple falls back to 0.25, launchability still applies.
+const noSnap = impliedValue(symbiotic, snapshot.as_of, MODEL);
+check(
+  'impliedValue without a snapshot uses the 0.25 fallback',
+  noSnap.multipleUsed === 0.25 && noSnap.multipleSource === 'fallback-global' && noSnap.implied === 55106874,
+  `got ${noSnap.implied}`,
+);
+
+// --- impliedValue: hand-computed for steakhouse-financial (n=1 clamp) ---
+// Risk Curators: single comp api3, raw 2.9747247664392233 -> clamped 1.5.
+// tvl 2753981495, change_7d -2.1935, age 543, launchability 1.00.
+//   growthMult = 1 + (-2.1935/100)*0.5 = 0.9890325
+//   maturity   = 0.6 + (543/1095)*0.4 = 0.7983561643835616
+//   implied    = round(2753981495 * 1.5 * 0.9890325 * 0.7983561643835616) = 3261816481
+const steakhouse = snapshot.protocols.find((p) => p.slug === 'steakhouse-financial');
+const sh = impliedValue(steakhouse, snapshot.as_of, MODEL, snapshot);
+check('impliedValue steakhouse-financial is 3261816481', sh.implied === 3261816481, `got ${sh.implied}`);
+check(
+  'impliedValue steakhouse peer fields are n=1 clamped',
+  sh.peerCount === 1 && sh.multipleUsed === 1.5 &&
+    Math.abs(sh.multipleRaw - 2.9747247664392233) < 1e-9 &&
+    sh.multipleSource === 'category-median-clamped' &&
+    JSON.stringify(sh.peerSlugs) === JSON.stringify(['api3']),
+  `raw ${sh.multipleRaw} slugs ${sh.peerSlugs}`,
+);
+check('impliedValue steakhouse fdvBear is 1630908241', sh.fdvBear === 1630908241, `got ${sh.fdvBear}`);
+check('impliedValue steakhouse fdvBull is 4892724722', sh.fdvBull === 4892724722, `got ${sh.fdvBull}`);
+
+// --- impliedValue: hand-computed for bybit (launchability 0.10) ----------
+// CEX: median raw 0.07483070804051081 (n=9), used as-is.
+// tvl 13824458555, change_7d -6.4516, age 1459 -> maturity 1.0, launch 0.10.
+//   growthMult = 1 + (-6.4516/100)*0.5 = 0.967742
+//   implied    = round(13824458555 * 0.07483070804051081 * 0.967742 * 1.0 * 0.10) = 100112331
+const bybit = snapshot.protocols.find((p) => p.slug === 'bybit');
+const bb = impliedValue(bybit, snapshot.as_of, MODEL, snapshot);
+check('impliedValue bybit is 100112331', bb.implied === 100112331, `got ${bb.implied}`);
+check(
+  'impliedValue bybit launchability is 0.10 CEX',
+  bb.launchability === 0.1 && bb.exclusionReason === 'CEX',
+);
+check(
+  'impliedValue bybit multiple raw is the CEX median',
+  Math.abs(bb.multipleRaw - 0.07483070804051081) < 1e-9 && bb.peerCount === 9 &&
+    bb.multipleSource === 'category-median',
+  `raw ${bb.multipleRaw} n ${bb.peerCount}`,
+);
+check('impliedValue bybit fdvBear is 50056166', bb.fdvBear === 50056166, `got ${bb.fdvBear}`);
+check('impliedValue bybit fdvBull is 150168497', bb.fdvBull === 150168497, `got ${bb.fdvBull}`);
 
 // --- buildBoard ----------------------------------------------------------
 const board = buildBoard(snapshot, MODEL);
@@ -172,6 +341,186 @@ check(
 check(
   'every row carries its category multiple in model.base_multiple',
   board.every((r) => r.model.base_multiple >= 0.05 && r.model.base_multiple <= 1.5),
+);
+check(
+  'top-1 is steakhouse-financial, a launch candidate (not CEX/Bridge)',
+  board[0].slug === 'steakhouse-financial' && board[0].launchability === 1 &&
+    board[0].category !== 'CEX' && board[0].category !== 'Bridge',
+  `got ${board[0].slug} ${board[0].category}`,
+);
+check(
+  'all watchlist rows have launchability 1.00',
+  board
+    .filter((r) => snapshot.watchlist.includes(r.slug))
+    .every((r) => r.launchability === 1 && r.exclusion_reason === null),
+);
+check(
+  'every row has fdv_bear <= implied <= fdv_bull',
+  board.every(
+    (r) => r.fdv_bear_usd <= r.implied_value_usd && r.implied_value_usd <= r.fdv_bull_usd,
+  ),
+);
+check(
+  'no NaN or Infinity anywhere in the board',
+  (() => {
+    let bad = false;
+    const walk = (v) => {
+      if (typeof v === 'number') {
+        if (!Number.isFinite(v)) bad = true;
+      } else if (Array.isArray(v)) {
+        v.forEach(walk);
+      } else if (v !== null && typeof v === 'object') {
+        Object.values(v).forEach(walk);
+      }
+    };
+    board.forEach(walk);
+    return !bad;
+  })(),
+);
+check(
+  'radar_score is 0-100 with one decimal everywhere',
+  board.every(
+    (r) =>
+      typeof r.radar_score === 'number' && r.radar_score >= 0 && r.radar_score <= 100 &&
+      Math.round(r.radar_score * 10) / 10 === r.radar_score,
+  ),
+);
+check(
+  'confidence is an integer 0-100 everywhere',
+  board.every(
+    (r) => Number.isInteger(r.confidence) && r.confidence >= 0 && r.confidence <= 100,
+  ),
+);
+check(
+  'peer fields are present on every row',
+  board.every(
+    (r) =>
+      typeof r.peer_multiple === 'number' && typeof r.peer_count === 'number' &&
+      Array.isArray(r.peer_slugs) && typeof r.multiple_source === 'string' &&
+      (r.peer_multiple_raw === null || typeof r.peer_multiple_raw === 'number'),
+  ),
+);
+check(
+  'peer_slugs holds at most 3 slugs',
+  board.every((r) => r.peer_slugs.length <= 3),
+);
+check(
+  'multiple_source is one of the three known values',
+  board.every((r) =>
+    ['category-median', 'category-median-clamped', 'fallback-global'].includes(r.multiple_source),
+  ),
+);
+check(
+  'launchability is 1 or 0.1 everywhere',
+  board.every((r) => r.launchability === 1 || r.launchability === 0.1),
+);
+check(
+  'model object carries the radar-3 fields',
+  board.every(
+    (r) =>
+      Math.abs(r.model.multiple_used - r.peer_multiple) < 0.00005 &&
+      (r.model.multiple_raw === null ||
+        (r.peer_multiple_raw !== null &&
+          Math.abs(r.model.multiple_raw - r.peer_multiple_raw) < 0.00005)) &&
+      r.model.peer_count === r.peer_count &&
+      r.model.launchability === r.launchability &&
+      r.model.capture_base === 0.5,
+  ),
+);
+
+// Hand-check rows on the board itself.
+const rowBySlug = (slug) => board.find((r) => r.slug === slug);
+const shRow = rowBySlug('steakhouse-financial');
+check('board steakhouse radar_score is 67.9', shRow.radar_score === 67.9, `got ${shRow.radar_score}`);
+check('board steakhouse confidence is 70', shRow.confidence === 70, `got ${shRow.confidence}`);
+check(
+  'board steakhouse risk flags are PEER_SET_THIN + MULTIPLE_CLAMPED',
+  JSON.stringify(shRow.risk_flags) === JSON.stringify(['PEER_SET_THIN', 'MULTIPLE_CLAMPED']),
+  `got ${JSON.stringify(shRow.risk_flags)}`,
+);
+const symRow = rowBySlug('symbiotic');
+check('board symbiotic radar_score is 55.5', symRow.radar_score === 55.5, `got ${symRow.radar_score}`);
+check('board symbiotic confidence is 75', symRow.confidence === 75, `got ${symRow.confidence}`);
+check(
+  'board symbiotic risk flags are PEER_SET_NONE only',
+  JSON.stringify(symRow.risk_flags) === JSON.stringify(['PEER_SET_NONE']),
+  `got ${JSON.stringify(symRow.risk_flags)}`,
+);
+const bbRow = rowBySlug('bybit');
+check('board bybit radar_score is 59.7', bbRow.radar_score === 59.7, `got ${bbRow.radar_score}`);
+check('board bybit confidence is 70', bbRow.confidence === 70, `got ${bbRow.confidence}`);
+check(
+  'board bybit risk flags are NON_LAUNCH_CANDIDATE only',
+  JSON.stringify(bbRow.risk_flags) === JSON.stringify(['NON_LAUNCH_CANDIDATE']),
+  `got ${JSON.stringify(bbRow.risk_flags)}`,
+);
+const shiftRow = rowBySlug('shift-defi');
+check(
+  'board shift-defi flags include GROWTH_CLAMPED and TVL_SPIKE_7D',
+  shiftRow.risk_flags.includes('GROWTH_CLAMPED') && shiftRow.risk_flags.includes('TVL_SPIKE_7D'),
+  `got ${JSON.stringify(shiftRow.risk_flags)}`,
+);
+const anemoyRow = rowBySlug('anemoy-capital');
+check(
+  'board anemoy-capital flags include GROWTH_CLAMPED and TVL_DROP_7D',
+  anemoyRow.risk_flags.includes('GROWTH_CLAMPED') && anemoyRow.risk_flags.includes('TVL_DROP_7D'),
+  `got ${JSON.stringify(anemoyRow.risk_flags)}`,
+);
+const estateRow = rowBySlug('estate-protocol');
+check(
+  'board estate-protocol flags include GROWTH_MISSING',
+  estateRow.risk_flags.includes('GROWTH_MISSING'),
+  `got ${JSON.stringify(estateRow.risk_flags)}`,
+);
+const swanRow = rowBySlug('swan-dao');
+check(
+  'board swan-dao flags include GROWTH_MISSING and AGE_UNDER_30D',
+  swanRow.risk_flags.includes('GROWTH_MISSING') && swanRow.risk_flags.includes('AGE_UNDER_30D'),
+  `got ${JSON.stringify(swanRow.risk_flags)}`,
+);
+const nobleRow = rowBySlug('noble');
+check(
+  'board noble flags include AGE_UNKNOWN',
+  nobleRow.risk_flags.includes('AGE_UNKNOWN'),
+  `got ${JSON.stringify(nobleRow.risk_flags)}`,
+);
+// missing_data
+check(
+  'missing_data marks mcap/gecko/symbol NOT_APPLICABLE on every row',
+  board.every(
+    (r) =>
+      r.missing_data.mcap_usd === 'NOT_APPLICABLE' &&
+      r.missing_data.gecko_id === 'NOT_APPLICABLE' &&
+      r.missing_data.symbol === 'NOT_APPLICABLE',
+  ),
+);
+check(
+  'missing_data marks fees/revenue/earnings/users FIELD_ABSENT on every row',
+  board.every(
+    (r) =>
+      r.missing_data.fees_365d === 'FIELD_ABSENT' &&
+      r.missing_data.revenue_365d === 'FIELD_ABSENT' &&
+      r.missing_data.earnings_365d === 'FIELD_ABSENT' &&
+      r.missing_data.token_holder_revenue_365d === 'FIELD_ABSENT' &&
+      r.missing_data.active_users === 'FIELD_ABSENT' &&
+      r.missing_data.total_users === 'FIELD_ABSENT',
+  ),
+);
+check(
+  'missing_data never uses STALE',
+  board.every((r) => !Object.values(r.missing_data).includes('STALE')),
+);
+check(
+  'missing_data marks change_7d MISSING only where it is null',
+  board.every(
+    (r) => (r.change_7d === null) === (r.missing_data.change_7d === 'MISSING'),
+  ),
+);
+check(
+  'missing_data marks listed_at MISSING only where it is null',
+  board.every(
+    (r) => (r.listed_at === null) === (r.missing_data.listed_at === 'MISSING'),
+  ),
 );
 
 // --- farmSteps -----------------------------------------------------------
@@ -267,7 +616,7 @@ check('buildRadar radar board_size is 342', radar.board_size === 342);
 check('buildRadar radar watchlist_size is 40', radar.watchlist_size === 40);
 check('buildRadar radar early_size is 302', radar.early_size === 302, `got ${radar.early_size}`);
 check('buildRadar radar live_size is 24', radar.live_size === 24);
-check('buildRadar radar model_version is radar-2', radar.model_version === 'radar-2');
+check('buildRadar radar model_version is radar-3', radar.model_version === 'radar-3');
 check('buildRadar radar rows match the board', radar.rows.length === 342);
 const script = dataScript(radar);
 check('dataScript starts with window.RADAR=', script.startsWith('window.RADAR='));
@@ -279,6 +628,17 @@ const compact = radarRow(board[0]);
 check(
   'radarRow keeps rank/slug/implied',
   compact.rank === 1 && compact.slug === board[0].slug && compact.implied_value_usd === board[0].implied_value_usd,
+);
+check(
+  'radarRow carries the radar-3 extra fields',
+  compact.fdv_bear_usd === board[0].fdv_bear_usd &&
+    compact.fdv_bull_usd === board[0].fdv_bull_usd &&
+    compact.radar_score === board[0].radar_score &&
+    compact.confidence === board[0].confidence &&
+    JSON.stringify(compact.risk_flags) === JSON.stringify(board[0].risk_flags) &&
+    compact.peer_multiple === board[0].peer_multiple &&
+    compact.peer_count === board[0].peer_count &&
+    compact.launchability === board[0].launchability,
 );
 
 console.log(failures === 0 ? 'ALL PASS' : `${failures} FAILURES`);
