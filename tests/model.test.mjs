@@ -219,9 +219,13 @@ check(
   `got ${got.growthPct}`,
 );
 check(
-  'impliedValue symbiotic baseMultiple is the 0.25 fallback',
-  got.baseMultiple === 0.25,
-  `got ${got.baseMultiple}`,
+  'impliedValue symbiotic multipleUsed is the 0.25 fallback',
+  got.multipleUsed === 0.25,
+  `got ${got.multipleUsed}`,
+);
+check(
+  'impliedValue return carries no baseMultiple alias',
+  !('baseMultiple' in got),
 );
 check(
   'impliedValue symbiotic fdvBear is 27553437',
@@ -339,8 +343,12 @@ check(
   ),
 );
 check(
-  'every row carries its category multiple in model.base_multiple',
-  board.every((r) => r.model.base_multiple >= 0.05 && r.model.base_multiple <= 1.5),
+  'no board row carries base_multiple in its model object',
+  board.every((r) => !('base_multiple' in r.model)),
+);
+check(
+  'every row carries its category multiple in model.multiple_used',
+  board.every((r) => r.model.multiple_used >= 0.05 && r.model.multiple_used <= 1.5),
 );
 check(
   'top-1 is steakhouse-financial, a launch candidate (not CEX/Bridge)',

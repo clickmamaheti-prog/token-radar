@@ -154,7 +154,6 @@ export interface BoardRow {
   launchability: number;
   exclusion_reason: string | null;
   model: {
-    base_multiple: number;
     multiple_used: number;
     multiple_raw: number | null;
     peer_count: number;
@@ -433,7 +432,6 @@ export function impliedValue(
   implied: number;
   fdvBear: number;
   fdvBull: number;
-  baseMultiple: number;
   multipleUsed: number;
   multipleRaw: number | null;
   multipleSource: string;
@@ -491,7 +489,6 @@ export function impliedValue(
     implied,
     fdvBear,
     fdvBull,
-    baseMultiple: peers.multipleUsed,
     multipleUsed: peers.multipleUsed,
     multipleRaw: peers.multipleRaw,
     multipleSource: peers.multipleSource,
@@ -687,7 +684,6 @@ export function buildBoard(snapshot: Snapshot, model: ModelConstants = MODEL): B
       launchability: s.launchability,
       exclusion_reason: s.exclusionReason,
       model: {
-        base_multiple: round4(s.multipleUsed),
         multiple_used: round4(s.multipleUsed),
         multiple_raw: s.multipleRaw === null ? null : round4(s.multipleRaw),
         peer_count: s.peerCount,
