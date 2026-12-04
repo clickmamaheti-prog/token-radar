@@ -382,7 +382,7 @@
     var multNote = r.peer_count === 0
       ? 'No live comparable in this category, so the global fallback 0.25x is used.'
       : 'Median mcap/TVL over ' + r.peer_count + ' live comparable' + (r.peer_count === 1 ? '' : 's') +
-        ' in ' + (r.category || 'this category') + ': raw ' +
+        ' in ' + esc(r.category || 'this category') + ': raw ' +
         (r.peer_multiple_raw === null ? '—' : r.peer_multiple_raw.toFixed(4) + 'x') +
         ' &rarr; used ' + mult(r.peer_multiple) +
         (r.multiple_source === 'category-median-clamped' ? ' (clamped to [0.05, 1.5])' : '') +
